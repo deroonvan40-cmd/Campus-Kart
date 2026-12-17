@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Campus Kart Events</title>
+<!-- FIRESTORE RULES: copy the lines between the stars into Firebase > Firestore > Rules
+*****
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{db}/documents {
+  function mine() { return request.auth != null && request.resource.data.uid == request.auth.uid; }
+  function str(k,n) { return request.resource.data[k] is string && request.resource.data[k].size() <= n; }
+  function ok() { return mine() && str('name',80) && str('venue',80) && str('date',10) && str('time',5) && str('end',5) && str('info',500) && str('faculty',40) && str('cat',20); }
+  function owner() { return request.auth != null && resource.data.uid == request.auth.uid; }
+  match /events/{e} {
+   allow read: if true;
+   allow create: if ok();
+   allow update: if owner() && ok();
+   allow delete: if owner();
+   match /comments/{c} { allow read: if true; allow create: if mine() && str('text',300) && str('name',100); allow delete: if owner(); }
+   match /{kind}/{user} {
+    allow read: if kind in ['likes','going'];
+    allow write: if kind in ['likes','going'] && request.auth != null && request.auth.uid == user;
+   }
+  }
+ }
+}
+*****
+-->
+<style>
+:root{--bg:#f3f5fb;--card:#fff;--ink:#141b4d;--line:#d9ddef;--main:#2b3fd1;--sun:#ffc933}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1230;--card:#191f45;--ink:#eef0ff;--line:#323a6b;--main:#5366f0}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:14px}
+header{background:var(--main);color:#fff;border-radius:22px;padding:16px}header h1{margin:0 0 8px}
+button,input,select,a.b{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;text-decoration:none}
+.p{background:var(--main);color:#fff;font-weight:700}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}.g{flex:1;min-width:0}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;text-align:center}
+.cal button{padding:9px 0;border-radius:50%}.cal .has{background:var(--sun);color:#141b4d;font-weight:700}.cal .today{border:2px solid var(--main)}
+article{background:var(--card);border-radius:14px;padding:13px;margin:10px 0;border-left:6px solid var(--main)}
+dialog{margin:auto auto 0;width:100%;max-width:520px;max-height:88vh;border:0;border-radius:22px 22px 0 0;background:var(--bg);color:var(--ink)}
+dialog[open]{animation:up .25s}@keyframes up{from{transform:translateY(100%)}}
+form input,form select,form textarea{width:100%;margin:6px 0}
+.tabs{display:flex;gap:6px;overflow-x:auto;margin:12px 0}.tabs button{white-space:nowrap;border-radius:30px}
+.next{background:var(--sun);color:#141b4d;border-radius:18px;padding:14px;margin:10px 0;font-weight:700}
+header{background:linear-gradient(135deg,#2b3fd1,#6a2bd1)}header p{margin:0 0 10px}
+button{cursor:pointer}button:disabled{opacity:.5}article[data-c=Party]{border-left-color:#e0447c}article[data-c=Freshers]{border-left-color:var(--sun)}article[data-c=Faculty]{border-left-color:#159a75}
+</style></head><body><main>
+<header><h1>Campus Kart</h1><p>Every campus event in one place.</p><div id="gbtn"></div><button id="auth" hidden>Sign out</button></header>
+<nav class="row"><button class="g p" id="nE">Events</button><button class="g" id="nB">Book Campus Kart</button></nav>
+<div id="pE">
+<div class="next" id="soon">Loading events…</div>
+<div class="tabs" id="tabs"><button class="p" data-tab="all">Upcoming</button><button data-tab="today">Today</button><button data-tab="week">This week</button><button data-tab="mine">My events</button><button data-tab="past">Past</button></div>
+<div class="row"><select class="g" id="fac" aria-label="Faculty"></select><select class="g" id="cat" aria-label="Type"></select></div>
+<input id="q" placeholder="Search events or venues" style="width:100%">
+<div class="row"><button id="prev">‹</button><h2 class="g" id="month" style="text-align:center;margin:0"></h2><button id="next">›</button></div>
+<div class="cal" id="cal"></div>
+<div class="row"><button class="p g" id="add">Add event</button></div>
+<div id="list"></div></div>
+<section id="pB" hidden>
+<h2>What is Campus Kart?</h2>
+<p>Campus Kart is one place to get what students, faculties and departments need. Send us one message and we help you arrange it through our partners.</p>
+<article><b>Events</b><br>Chairs, tables, speakers, canopies, DJ, MC, banners and photography.</article>
+<article data-c="Freshers"><b>Freshers</b><br>Beds, buckets, extension boxes, document printing and passport photos.</article>
+<article data-c="Faculty"><b>Faculties and departments</b><br>T-shirts, lanyards, stationery, awards and printed materials.</article>
+<h2>How to book</h2>
+<ol><li>Tell us what you need and the date.</li><li>We confirm availability and price.</li><li>Pay a deposit and we arrange it.</li></ol>
+<p>Urgent order? Ask about express delivery for a small extra fee.</p>
+<a class="b p" id="book" target="_blank" style="display:block;text-align:center">Book on WhatsApp</a>
+</section>
+</main>
+<dialog id="sheet"><button id="close">Close</button><div id="body"></div></dialog>
+<script type="module">
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+import {getAuth,GoogleAuthProvider,signInWithCredential,signOut,onAuthStateChanged} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+import {getFirestore,collection,doc,addDoc,setDoc,deleteDoc,getDocs,onSnapshot} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+
+// 1. PASTE YOUR FIREBASE CONFIG HERE
+const firebaseConfig={apiKey:"AIzaSyBEY_4WGl-unGcf5AKh3wFqifyV3pv0Ag4",authDomain:"campus-kart-9597b.firebaseapp.com",projectId:"campus-kart-9597b",appId:"1:1025492620513:web:f61225a23c6c80aef2d3a0"};
+// 2. YOUR WHATSAPP NUMBER, e.g. 2348012345678
+const WA='2349160393427';
+
+const app=initializeApp(firebaseConfig),auth=getAuth(app),db=getFirestore(app);
+const $=i=>document.getElementById(i);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const facs=['Campus-wide','Agriculture','Arts','Economics','Education','Law','Pharmacy','Science','Social Sciences','Technology','Outside UI','Other'];
+const cats=['Faculty','Department','Hall','Freshers','Party','Social'];
+const opts=a=>a.map(x=>`<option>${x}</option>`).join('');
+const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const wa=m=>`https://wa.me/${WA}?text=${encodeURIComponent(m)}`;
+let ev=[],user=null,view=new Date(),tab='all';view.setDate(1);
+$('fac').innerHTML='<option value="">Whole campus</option>'+opts(facs.slice(1));
+$('cat').innerHTML='<option value="">All types</option>'+opts(cats);
+$('book').href=wa('Hello Campus Kart, I need services for an event.');
+
+const shown=()=>ev.filter(e=>(!$('fac').value||e.faculty==$('fac').value)&&(!$('cat').value||e.cat==$('cat').value)&&(e.name+e.venue).toLowerCase().includes($('q').value.toLowerCase()));
+const nice=d=>new Date(d+'T12:00').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'});
+const today=()=>iso(new Date()),later=n=>{const d=new Date();d.setDate(d.getDate()+n);return iso(d)};
+const inTab=e=>tab=='today'?e.date==today():tab=='week'?e.date>=today()&&e.date<=later(6):tab=='mine'?user&&e.uid==user.uid:tab=='past'?e.date<today():e.date>=today();
+const card=e=>`<article data-c="${esc(e.cat)}"><b>${esc(e.name)}</b><br>${nice(e.date)}, ${esc(e.time)} to ${esc(e.end)} at ${esc(e.venue)}<br>${esc(e.cat)}, ${esc(e.faculty)}<div class="row"><button data-open="${e.id}">Details and comments</button></div></article>`;
+function draw(){
+ const y=view.getFullYear(),m=view.getMonth(),list=shown();
+ $('month').textContent=view.toLocaleDateString('en-GB',{month:'long',year:'numeric'});
+ let h=['Su','Mo','Tu','We','Th','Fr','Sa'].map(d=>`<small>${d}</small>`).join('')+'<span></span>'.repeat(view.getDay());
+ for(let i=1;i<=new Date(y,m+1,0).getDate();i++){const d=iso(new Date(y,m,i));h+=`<button data-day="${d}" class="${list.some(e=>e.date==d)?'has':''} ${d==iso(new Date())?'today':''}">${i}</button>`}
+ $('cal').innerHTML=h;
+ const l=list.filter(inTab);if(tab=='past')l.reverse();
+ $('list').innerHTML=l.map(card).join('')||`<p>${tab=='mine'&&!user?'Sign in to see events you posted.':'No events here yet. Tap “Add event”.'}</p>`;
+ const n=ev.find(e=>e.date>=today());
+ $('soon').textContent=n?`Next up: ${n.name}, ${nice(n.date)} at ${n.time}`:'No upcoming events. Post the first one.';
+}
+const show=h=>{$('body').innerHTML=h;if(!$('sheet').open)$('sheet').showModal()};
+function login(){if($('sheet').open)$('sheet').close();scrollTo(0,0);alert('Tap the Google button at the top to sign in.')}
+const CID='1025492620513-gbf58k66t3eos7f7d36a74bi596t9g11.apps.googleusercontent.com';
+const gs=document.createElement('script');gs.src='https://accounts.google.com/gsi/client';
+gs.onload=()=>{google.accounts.id.initialize({client_id:CID,callback:async res=>{try{await signInWithCredential(auth,GoogleAuthProvider.credential(res.credential))}catch(z){alert('Sign-in failed: '+z.code)}}});
+ google.accounts.id.renderButton($('gbtn'),{theme:'outline',size:'large',text:'signin_with'})};
+gs.onerror=()=>alert('Google sign-in could not load. Check your network and reload.');
+document.head.append(gs);
+function form(e={}){
+ if(!user)return login();
+ show(`<h2>${e.id?'Edit':'Add'} event</h2><form id="f"><input name="name" placeholder="Event name" maxlength="80" required><input name="date" type="date" required><label>Starts<input name="time" type="time" required></label><label>Ends<input name="end" type="time" required></label><select name="faculty">${opts(facs)}</select><input name="venue" placeholder="Venue" maxlength="80" required><select name="cat">${opts(cats)}</select><textarea name="info" placeholder="Details, ticket price, contact" maxlength="500"></textarea><button class="p">Save event</button></form>`);
+ const f=$('f');for(const k of['name','date','time','end','faculty','venue','cat','info'])if(e[k])f.elements[k].value=e[k];
+ f.onsubmit=async x=>{x.preventDefault();const n=Object.fromEntries(new FormData(f));n.uid=user.uid;
+  const mins=t=>+t.slice(0,2)*60+ +t.slice(3),till=o=>mins(o.end)<=mins(o.time)?mins(o.end)+1440:mins(o.end);
+  if(n.date<today()&&n.date!=e.date)return alert('That date has passed.');
+  if(!n.name.trim()||!n.venue.trim())return alert('Enter the event name and venue.');
+  const hit=ev.find(o=>o.id!=e.id&&o.date==n.date&&o.venue.trim().toLowerCase()==n.venue.trim().toLowerCase()&&mins(o.time)<till(n)&&mins(n.time)<till(o));
+  if(hit)return alert(`Venue clash with ${hit.name} at ${hit.time}. Change the time or venue.`);
+  const btn=f.querySelector('button');btn.disabled=true;
+  try{e.id?await setDoc(doc(db,'events',e.id),n):await addDoc(collection(db,'events'),n);$('sheet').close()}catch(z){btn.disabled=false;alert('Not saved: '+z.code)}};
+}
+
+const stamp=(e,t,n)=>{const d=new Date(e.date+'T12:00');if(n)d.setDate(d.getDate()+1);return iso(d).replace(/-/g,'')+'T'+t.replace(':','')+'00'};
+async function details(id){
+ const e=ev.find(x=>x.id==id);if(!e)return $('sheet').close();
+ try{
+ const get=async k=>(await getDocs(collection(db,'events',id,k))).docs;
+ const [likes,going,com]=await Promise.all(['likes','going','comments'].map(get));
+ const has=a=>user&&a.some(d=>d.id==user.uid);
+ show(`<h2>${esc(e.name)}</h2><p>${nice(e.date)}, ${esc(e.time)} to ${esc(e.end)} at ${esc(e.venue)}<br>${esc(e.cat)}, ${esc(e.faculty)}</p><p>${esc(e.info)}</p>
+ <div class="row"><button id="like" class="${has(likes)?'p':''}">Like (${likes.length})</button><button id="go" class="${has(going)?'p':''}">I’m going (${going.length})</button>
+ <a class="b" target="_blank" href="https://wa.me/?text=${encodeURIComponent(`${e.name}, ${e.date} ${e.time}, ${e.venue} ${location.href}`)}">Share</a><a class="b" target="_blank" href="${wa('I need services for '+e.name+' on '+e.date)}">Get services</a><a class="b" target="_blank" href="https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(e.name)}&location=${encodeURIComponent(e.venue)}&dates=${stamp(e,e.time)}/${stamp(e,e.end,e.end<=e.time)}">Remind me</a><a class="b" target="_blank" href="${wa('I want to report this event: '+e.name+' on '+e.date)}">Report</a>
+ ${user&&e.uid==user.uid?'<button id="ed">Edit</button><button id="rm">Delete</button>':''}</div>
+ <h3>Comments</h3>${com.map(d=>({...d.data(),id:d.id})).sort((a,b)=>a.at-b.at).map(c=>`<article><b>${esc(c.name)}</b><br>${esc(c.text)}${user&&c.uid==user.uid?`<br><button data-rm="${c.id}">Delete</button>`:''}</article>`).join('')||'<p>Be the first to comment.</p>'}
+ <form id="cf"><input name="t" placeholder="Write a comment" maxlength="300" required><button class="p">Post comment</button></form>`);
+ const toggle=async(k,a)=>{if(!user)return login();const r=doc(db,'events',id,k,user.uid);try{has(a)?await deleteDoc(r):await setDoc(r,{at:Date.now()});details(id)}catch(z){alert('Not saved: '+z.code)}};
+ $('like').onclick=()=>toggle('likes',likes);$('go').onclick=()=>toggle('going',going);
+ $('cf').onsubmit=async x=>{x.preventDefault();if(!user)return login();const t=x.target.elements.t.value.trim(),btn=x.target.querySelector('button');if(!t)return;btn.disabled=true;
+ try{await addDoc(collection(db,'events',id,'comments'),{uid:user.uid,name:user.displayName||'Student',text:t,at:Date.now()});details(id)}catch(z){btn.disabled=false;alert('Not posted: '+z.code)}};
+ document.querySelectorAll('[data-rm]').forEach(b=>b.onclick=async()=>{if(confirm('Delete your comment?'))try{await deleteDoc(doc(db,'events',id,'comments',b.dataset.rm));details(id)}catch(z){alert('Not deleted: '+z.code)}});
+ if($('ed')){$('ed').onclick=()=>form(e);$('rm').onclick=async()=>{if(confirm('Delete this event?')){await deleteDoc(doc(db,'events',id));$('sheet').close()}}}
+ }catch(z){alert('Something went wrong: '+z.code)}
+}
+
+document.body.addEventListener('click',x=>{const{day,open,tab:t}=x.target.dataset;
+ if(t){tab=t;for(const b of $('tabs').children)b.className=b.dataset.tab==t?'p':'';draw()}
+ if(open)details(open);
+ if(day){show(`<h2>${day}</h2>${shown().filter(e=>e.date==day).map(card).join('')||'<p>Nothing on this day.</p>'}<button class="p" id="here">Add event on this day</button>`);$('here').onclick=()=>form({date:day})}});
+$('auth').onclick=()=>signOut(auth);
+onAuthStateChanged(auth,u=>{user=u;$('auth').textContent='Sign out '+(u?.displayName||'');$('auth').hidden=!u;$('gbtn').hidden=!!u;draw()});
+onSnapshot(collection(db,'events'),s=>{ev=s.docs.map(d=>({...d.data(),id:d.id})).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));draw()},e=>alert('Could not load events: '+e.code));
+$('prev').onclick=()=>{view.setMonth(view.getMonth()-1);draw()};
+$('next').onclick=()=>{view.setMonth(view.getMonth()+1);draw()};
+const page=b=>{$('pE').hidden=b;$('pB').hidden=!b;$('nB').classList.toggle('p',b);$('nE').classList.toggle('p',!b)};
+$('nE').onclick=()=>page(false);$('nB').onclick=()=>page(true);
+$('add').onclick=()=>form();$('close').onclick=()=>$('sheet').close();
+$('q').oninput=$('fac').onchange=$('cat').onchange=draw;
+draw();
+</script></body></html>
